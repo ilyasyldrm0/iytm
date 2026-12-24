@@ -1,0 +1,136 @@
+# The next song is asked for ahead of time, so that it follows without a gap,
+# whatever changes which one that is: a song removed, moved, put in between or
+# added, a shuffle, repeat turned on. One that cannot be had is not asked for
+# again by an edit further down, and one that was next only while the loader was
+# busy is not asked for at all. Needs no network and no audio device: the check
+# stands in for the loader thread. IYTM_WEBM is an Opus-in-WebM file.
+#
+#   IYTM_WEBM=dev/fixtures/tone.webm IYTM_FAKE_NO_DEVICE=1000 iyi run dev/queue_check.iyi
+module dev/queue_check
+
+import std/file::{File}
+import std/list::{List}
+import iytm/engine::{Player, Loaded, run_engine}
+import iytm/music::{shuffled}
+
+# A song that cannot be had.
+GONE = "gone"
+
+def main : Int32
+  file = Program.env("IYTM_WEBM")
+  body = file ? File.read?(file) : ""
+  if !body.is_a?(String) || body.empty?
+    puts "queue check: set IYTM_WEBM to an Opus-in-WebM file"
+    return 2
+  end
+  player = Player.new
+  cmds = player.cmds
+  statuses = player.statuses
+  loads = player.loads
+  loaded = player.loaded
+  notes = player.notes
+  code = 1
+  group do |g|
+    g.spawn(unit: :new) { run_engine(cmds, statuses, loads, loaded, notes); nil }
+    code = steps(player, body)
+    player.quit
+    return code
+  end
+  code
+end
+
+def steps(player : Player, body : String) : Int32
+  player.set_volume(0)
+  player.load(["a", "b", "c", "d"], 0)
+  return 1 unless asked?(player, body, "the first song plays", ["a", "b"])
+  player.remove(1)
+  return 1 unless asked?(player, body, "the next song is removed", ["c"])
+  player.move(2, 1)
+  return 1 unless asked?(player, body, "another is moved there", ["d"])
+  player.insert("e", 1)
+  return 1 unless asked?(player, body, "one is put in between", ["e"])
+  player.play_index(3)
+  return 1 unless asked?(player, body, "the last song plays", [] of String)
+  player.append("f")
+  return 1 unless asked?(player, body, "one is added after it", ["f"])
+
+  player.load(["g", "h", "i", "j"], 0)
+  return 1 unless asked?(player, body, "the first song plays", ["g", "h"])
+  # A seed that puts another song than "h" there.
+  seed = 1
+  while shuffled(3, seed)[0] == 0
+    seed += 2
+  end
+  player.shuffle(seed)
+  return 1 unless asked?(player, body, "the rest is shuffled", [["h", "i", "j"][shuffled(3, seed)[0]]])
+
+  player.load(["k", GONE, "l", "m"], 0)
+  return 1 unless asked?(player, body, "the next song cannot be had", ["k", GONE])
+  player.remove(3)
+  return 1 unless asked?(player, body, "one further down is removed", [] of String)
+
+  player.load(["n", "o", "p", "q", "r"], 0)
+  return 1 unless asked?(player, body, "the first song plays", ["n", "o"])
+  3.times { player.remove(1) }
+  return 1 unless handled?(player)
+  return 1 unless asked?(player, body, "three are removed at once", ["r"])
+
+  # With the whole queue on repeat the first song follows the last.
+  player.load(["s", "t", "u", "v"], 3)
+  return 1 unless asked?(player, body, "the last song plays", ["v"])
+  player.repeat(1)
+  return 1 unless asked?(player, body, "repeat is turned on", ["s"])
+  player.remove(0)
+  return 1 unless asked?(player, body, "the first song is removed", ["t"])
+  player.move(1, 0)
+  return 1 unless asked?(player, body, "another is moved to the front", ["u"])
+  player.insert("w", 0)
+  return 1 unless asked?(player, body, "one is put in front", ["w"])
+  puts "queue check ok"
+  0
+end
+
+# Whether the engine asks for *want*, in that order and nothing else, once
+# *what* happened. Each is answered with the song in *body*, but GONE.
+def asked?(player : Player, body : String, what : String, want : Array(String)) : Bool
+  got = [] of String
+  # As long as it takes for what is wanted, then a moment for one too many.
+  while got.size <= want.size && (url = ask?(player, got.size < want.size ? 5000 : 200))
+    got << url
+    error = url == GONE ? "unplayable\tgone" : ""
+    player.loaded.send(Loaded.new(url, List.new(error.empty? ? [body] : [] of String), error, true))
+  end
+  if got == want
+    puts "#{what}: #{want.empty? ? "nothing to ask for" : "asked for #{want.join(", ")}"}"
+    return true
+  end
+  puts "queue check FAIL: #{what}, asked for #{got}, not #{want}"
+  false
+end
+
+# The next song the engine asks for, within *ms*.
+def ask?(player : Player, ms : Int32) : String?
+  got = nil
+  select
+  when url = player.loads.receive
+    got = url if url.is_a?(String)
+  when timeout(ms)
+    nil
+  end
+  got
+end
+
+# Whether the engine did all it was told: the volume, told last, is on.
+def handled?(player : Player) : Bool
+  player.set_volume(1)
+  while player.status.volume != 1.0
+    if player.silent_ms > 5000
+      puts "queue check FAIL: the engine is stuck"
+      return false
+    end
+    sleep 20
+  end
+  true
+end
+
+exit main

@@ -79,6 +79,10 @@ jobs:
         shell: bash
         run: IYTM_WEBM=dev/fixtures/tone.webm IYTM_FAKE_NO_DEVICE=1000 iyi run dev/outage_check.iyi
 
+      - name: The next song asked for ahead, however the queue is edited
+        shell: bash
+        run: IYTM_WEBM=dev/fixtures/tone.webm IYTM_FAKE_NO_DEVICE=1000 iyi run dev/queue_check.iyi
+
       - name: Evening songs out
         shell: bash
         run: IYTM_WEBM=dev/fixtures/tone.webm IYTM_FAKE_NO_DEVICE=1000 iyi run dev/loudness_check.iyi

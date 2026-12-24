@@ -774,6 +774,7 @@ pub class Engine
 
   # true for Quit.
   def handle(c : Cmd) : Bool
+    was = ahead
     case c.op
     in Op::PlayAt
       at = Math.min(Math.max(c.n, 0), @urls.size)
@@ -781,11 +782,7 @@ pub class Engine
       start(at)
     in Op::Append
       @urls << c.url
-      if @index < 0
-        start(@urls.size - 1)
-      elsif @urls.size - 1 == @index + 1
-        ask(c.url)
-      end
+      start(@urls.size - 1) if @index < 0
     in Op::PlayIndex
       start(c.n) if c.n >= 0 && c.n < @urls.size
     in Op::Remove
@@ -818,20 +815,17 @@ pub class Engine
       at = Math.min(Math.max(c.n, 0), @urls.size)
       @urls.insert(at, c.url)
       @index += 1 if @index >= 0 && at <= @index
-      ask(c.url) if @index >= 0 && at == @index + 1
     in Op::Move
       if c.n >= 0 && c.n < @urls.size && c.m >= 0 && c.m < @urls.size && c.n != c.m
         url = @urls.delete_at(c.n)
         @urls.insert(c.m, url)
         @index = moved_index(@index, c.n, c.m)
-        ask(@urls[@index + 1]) if @index >= 0 && @index + 1 < @urls.size
       end
     in Op::Shuffle
       from = @index + 1
       rest = @urls[from, @urls.size - from]
       order = shuffled(rest.size, c.n)
       order.each_with_index { |k, i| @urls[from + i] = rest[k] }
-      ask(@urls[@index + 1]) if @index >= 0 && @index + 1 < @urls.size
     in Op::Repeat
       @repeat = c.n
     in Op::Load
@@ -861,6 +855,9 @@ pub class Engine
     in Op::Quit
       return true
     end
+    # Only once another entry follows: one that could not be had is not asked
+    # for again by an edit further down.
+    ask_next if @track && ahead != was
     # The queue changed under a fade: stop it unless the same track is next.
     if @incoming && ((i = next_index) < 0 || @urls[i] != @incoming_url)
       drop_incoming
@@ -934,10 +931,48 @@ pub class Engine
   # no room for the ask, it is made later.
   def ask(url : String) : Nil
     return if @asked[url]? || ((t = @cache[url]?) && t.complete)
-    if order(url)
-      @asked[url] = true
-    else
-      @retry_at[url] = Time.monotonic + Time::Span.milliseconds(AWAY_MS.to_i64)
+    orders = take_back
+    # The song to play goes before the one after it.
+    orders.insert(@urls[@index]? == url ? 0 : orders.size, url)
+    orders.each do |u|
+      if order(u)
+        @asked[u] = true
+      else
+        @retry_at[u] = Time.monotonic + Time::Span.milliseconds(AWAY_MS.to_i64)
+      end
+    end
+    nil
+  end
+
+  # Takes back what the loader has not come to yet, so that a new order does
+  # not wait behind songs that were next for a moment. Gives the ones still
+  # wanted, to be ordered again.
+  def take_back : Array(String)
+    left = [] of String
+    loop do
+      select
+      when url = @loads.receive
+        break unless url.is_a?(String)
+        @asked.delete(url)
+        left << url if wanted?(url)
+      else
+        break
+      end
+    end
+    left
+  end
+
+  # The address of the entry after the playing one, nil for none: the one Next
+  # goes to. With one song on repeat it is not what plays next; see next_index.
+  def ahead : String?
+    return nil if @index < 0
+    @urls[@index + 1]? || (@repeat == 1 ? @urls[0]? : nil)
+  end
+
+  # Asks for it ahead of time, so that it follows on without a gap.
+  def ask_next : Nil
+    if url = ahead
+      ask(url)
     end
     nil
   end
@@ -957,8 +992,7 @@ pub class Engine
   # Whether the track at *url* is still waited for: the entry playing or the
   # one after it.
   def wanted?(url : String) : Bool
-    n = next_index
-    (@index >= 0 && @urls[@index]? == url) || (n >= 0 && @urls[n]? == url)
+    (@index >= 0 && @urls[@index]? == url) || ahead == url
   end
 
   # The addresses whose time to ask again has come, if they are still wanted.
@@ -1126,11 +1160,7 @@ pub class Engine
       @hold = nil
       seek_to(t, h) if h > 0
     end
-    if @index + 1 < @urls.size
-      ask(@urls[@index + 1])
-    elsif @repeat == 1 && !@urls.empty?
-      ask(@urls[0])
-    end
+    ask_next
     nil
   end
 

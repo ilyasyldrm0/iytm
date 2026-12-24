@@ -141,6 +141,7 @@ These need no network and no sound card, and CI runs them:
 | `disk_check` | Every file call, refused by Windows once |
 | `net_check` | Host names while some of the ways to ask never answer |
 | `outage_check` | The queue while YouTube cannot be reached |
+| `queue_check` | The next song asked for ahead, however the queue is edited |
 | `webm_check`, `celt_check` | The demuxer and the decoder on `dev/fixtures/tone.webm` |
 | `loudness_check` | How far loud and quiet songs are evened out |
 | `jpeg_check` | `dev/fixtures/*.jpg` against libjpeg's pixels |
