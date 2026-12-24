@@ -1,9 +1,9 @@
 # The queue while YouTube cannot be reached: no song is skipped, the one
 # playing is asked for again, less and less often, and goes on once it comes.
-# One that cannot be had is still passed over. Needs no network and no audio
-# device: the check stands in for the loader thread, and answers what the
-# engine asks for as the network is at the time. IYTM_WEBM is an Opus-in-WebM
-# file.
+# Until then it is where it will start. One that cannot be had is still passed
+# over. Needs no network and no audio device: the check stands in for the
+# loader thread, and answers what the engine asks for as the network is at the
+# time. IYTM_WEBM is an Opus-in-WebM file.
 #
 #   IYTM_WEBM=dev/fixtures/tone.webm IYTM_FAKE_NO_DEVICE=1000 iyi run dev/outage_check.iyi
 module dev/outage_check
@@ -16,6 +16,7 @@ import iytm/engine::{Player, Status, Loaded, run_engine}
 ONE = "https://www.youtube.com/watch?v=one"
 GONE = "https://www.youtube.com/watch?v=gone"
 LAST = "https://www.youtube.com/watch?v=last"
+LEFT = "https://www.youtube.com/watch?v=left"
 
 # The loader's part, with a network that can be switched off.
 class Loader
@@ -83,6 +84,8 @@ def steps(player : Player, loader : Loader) : Int32
   return fail(player, "the queue moved on in the outage") unless s.index == 0 && s.buffering && s.error == loader.trouble
   return fail(player, "asked for #{loader.asks}") unless loader.asks == [ONE, ONE, ONE]
   puts "5 s without a network: still at the first song, asked for #{loader.asks.size} times"
+  # The window saves this place, and the next start goes on from it.
+  return fail(player, "a song that is not in yet is at #{s.position.inspect}") unless s.position == 0.0
 
   loader.trouble = ""
   return fail(player, "nothing says that YouTube answers again") unless wait(player, loader, 8000) { |_| player.note? == "reached" }
@@ -96,6 +99,11 @@ def steps(player : Player, loader : Loader) : Int32
   player.next
   return fail(player, "a song that cannot be had is not passed over") unless wait(player, loader, 3000) { |st| st.index == 2 && !st.buffering }
   puts "a song that cannot be had is passed over"
+
+  loader.trouble = "unreachable\tno network"
+  player.load([LEFT], 0, 2)
+  return fail(player, "a song left at 2 s is not there until it is in") unless wait(player, loader, 3000) { |st| st.buffering && st.position == 2.0 }
+  puts "a song that is not in yet is where it will start"
   puts "outage check ok"
   0
 end

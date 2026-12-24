@@ -1397,8 +1397,10 @@ pub class Engine
     waiting = !idle && !!(t.nil? || (t.waiting? && (sp = @speaker) && sp.queued_frames == 0))
     # Out of reach matters once the music waits for it.
     error = waiting && !@away.empty? ? @away : (@error.empty? ? @device_error : @error)
+    # A song that is not in yet is where it will start; the window saves that.
+    at = t ? position(t) : (@hold || (idle ? nil : 0.0))
     s = Status.new(true, paused: @paused, idle: idle, buffering: waiting,
-      position: t ? position(t) : @hold, duration: t ? t.duration : nil, volume: @volume.to_f64,
+      position: at, duration: t ? t.duration : nil, volume: @volume.to_f64,
       index: @index, error: error, loudness: t ? t.loudness : 0.0, level: t ? level(t) : 1.0,
       joined_ms: @joined_ms, faded_ms: (@faded * 1000 // RATE).to_i32, opens: @opens)
     select
